@@ -1,5 +1,5 @@
-import {seed} from './data.js';
-import {home, loginPage, matchesPage, newOffer, offersPage, page, profilePage, registerPage, requestsPage} from './views.js';
+import {seed} from './data.js?v=4ab80b6da009';
+import {home, loginPage, matchesPage, newOffer, offersPage, page, profilePage, registerPage, requestsPage} from './views.js?v=3ba8eda502b1';
 
 const storageKey = 'secret-santa-pages-demo-v1';
 const profileLimits = {name: 60, colors: 120, hobbies: 250, activity: 250, character: 250, about: 1000, contact: 150};

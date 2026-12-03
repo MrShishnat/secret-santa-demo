@@ -56,7 +56,7 @@ export function loginPage(csrf, values = {}) {
 
 export function registerPage(csrf, values = {}) {
   const username = field('username', 'Логин (5–20 символов)', values.username, 'santa2026', {min: 5, max: 20, pattern: '[A-Za-z0-9_.\\-]{5,20}', autocomplete: 'username'});
-  const password = field('password', 'Пароль (от 8 символов)', '', '', {type: 'password', min: 8, max: 128, autocomplete: 'new-password'});
+  const password = field('password', 'Пароль', '', 'Пароль', {type: 'password', min: 8, max: 128, autocomplete: 'new-password'});
   return `<section class="form-card"><div class="eyebrow">ШАГ НАВСТРЕЧУ ЧУДУ</div><h1>Создать профиль</h1><p class="muted">Расскажи о себе, чтобы другой участник смог выбрать подходящий подарок. Аккаунт сохраняется в этом браузере.</p><form method="post" action="/register">${hidden(csrf)}<div class="fields-grid">${username}${password}</div>${profileFields(values)}<button class="btn primary full">Зарегистрироваться</button></form><p class="muted">Уже есть аккаунт? <a href="/login">Войти</a></p></section>`;
 }
 
