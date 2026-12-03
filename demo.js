@@ -1,14 +1,22 @@
 import {seed} from './data.js';
-import {home, matchesPage, newOffer, offersPage, page, profilePage, requestsPage} from './views.js';
+import {home, loginPage, matchesPage, newOffer, offersPage, page, profilePage, registerPage, requestsPage} from './views.js';
 
 const storageKey = 'secret-santa-pages-demo-v1';
-const editableProfileFields = ['name', 'colors', 'hobbies', 'activity', 'character', 'about'];
+const profileLimits = {name: 60, colors: 120, hobbies: 250, activity: 250, character: 250, about: 1000, contact: 150};
+const exampleIds = new Set(seed.users.map(user => user.id));
 const holdsPlace = row => row.status === 'accepted' || row.status === 'pending';
 
 function readState() {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved && ['users', 'offers', 'requests'].every(key => Array.isArray(saved[key]))) return saved;
+    if (saved && ['users', 'offers', 'requests'].every(key => Array.isArray(saved[key]))) {
+      for (const user of saved.users) {
+        if (exampleIds.has(user.id) && user.activity === 'Участник учебного проекта') {
+          user.activity = seed.users.find(example => example.id === user.id).activity;
+        }
+      }
+      return saved;
+    }
   } catch {}
   return structuredClone(seed);
 }
@@ -16,13 +24,29 @@ function readState() {
 let state = readState();
 const find = (rows, id) => rows.find(row => row.id === id);
 const nextId = rows => Math.max(0, ...rows.map(row => row.id)) + 1;
-const activeUser = () => find(state.users, state.activeId);
+const activeUser = () => state.users.find(user => user.id === state.activeId && user.credential);
+const legacyUser = user => user && !exampleIds.has(user.id) && !user.credential;
 const route = () => location.hash.slice(1) || '/';
 
-function save() {
+function save(next = state) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
-  } catch {}
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    state = next;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function passwordHash(password, salt) {
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({
+    name: 'PBKDF2',
+    salt: Uint8Array.from(atob(salt), char => char.charCodeAt(0)),
+    iterations: 600_000,
+    hash: 'SHA-256',
+  }, key, 256);
+  return btoa(String.fromCharCode(...new Uint8Array(bits)));
 }
 
 function go(path, notice) {
@@ -32,11 +56,11 @@ function go(path, notice) {
 }
 
 function board(user) {
-  const rows = state.offers.filter(o => !o.deleted && (!o.closed || o.owner_id === user.id)).slice().reverse();
+  const rows = state.offers.filter(offer => !offer.deleted && (!offer.closed || offer.owner_id === user?.id)).reverse();
   return offersPage({user}, rows.map(offer => ({
     ...find(state.users, offer.owner_id), ...offer,
     occupied: state.requests.filter(row => row.offer_id === offer.id && holdsPlace(row)).length,
-    my_status: state.requests.find(row => row.offer_id === offer.id && row.applicant_id === user.id)?.status,
+    my_status: state.requests.find(row => row.offer_id === offer.id && row.applicant_id === user?.id)?.status,
   })));
 }
 
@@ -49,38 +73,33 @@ function entries(user, incoming) {
   }).reverse();
 }
 
-function chooseUser(container) {
-  for (const user of state.users) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'btn ghost';
-    button.dataset.demoUser = user.id;
-    button.textContent = user.name;
-    container.append(button);
-  }
-}
-
-function render(notice = '', error = '') {
+function render(notice = '') {
   let path = route();
   if (path === '/demo') {
-    state.activeId = activeUser()?.id ?? state.users[0].id;
-    save();
     path = '/offers';
     history.replaceState(null, '', '#/offers');
   }
 
   const user = activeUser();
-  if (!user && !['/', '/login', '/register'].includes(path)) {
+  if (!user && !['/', '/offers', '/login', '/register'].includes(path)) {
     path = '/login';
     history.replaceState(null, '', '#/login');
+  }
+  if (user && ['/login', '/register'].includes(path)) {
+    path = '/offers';
+    history.replaceState(null, '', '#/offers');
   }
 
   let body;
   let title;
   switch (path) {
     case '/': [title, body] = ['Главная', home]; break;
-    case '/login': [title, body] = ['Демо-профили', '<section class="form-card"><h1>Выбери участника</h1><p class="muted">Попробуй посмотреть объявления и отклики от разных участников.</p><div class="demo-people"></div><a href="/register">Создать демо-профиль</a></section>']; break;
-    case '/register': [title, body] = ['Демо-профиль', profilePage({user: {username: 'демо'}})]; break;
+    case '/login': [title, body] = ['Вход', loginPage()]; break;
+    case '/register': {
+      const previous = find(state.users, state.activeId);
+      [title, body] = ['Регистрация', registerPage(undefined, legacyUser(previous) ? previous : {})];
+      break;
+    }
     case '/profile': [title, body] = ['Мой профиль', profilePage({user})]; break;
     case '/offers': [title, body] = ['Объявления', board(user)]; break;
     case '/offers/new': [title, body] = ['Новое объявление', newOffer()]; break;
@@ -89,41 +108,8 @@ function render(notice = '', error = '') {
     default: [title, body] = ['Главная', home]; path = '/'; break;
   }
 
-  const shell = new DOMParser().parseFromString(page({user}, title, body, {notice, error}), 'text/html');
+  const shell = new DOMParser().parseFromString(page({user}, title, body, {notice}), 'text/html');
   const {body: content} = shell;
-  const nav = content.querySelector('nav');
-  const switcher = document.createElement('a');
-  switcher.href = '#/login';
-  switcher.textContent = user ? 'Сменить участника' : 'Выбрать участника';
-  if (user) nav.querySelector('form[action="/logout"]').replaceWith(switcher);
-  else nav.querySelector('a[href="/login"]').replaceWith(switcher);
-  const join = nav.querySelector('a[href="/register"]');
-  if (join) join.textContent = 'Демо-профиль';
-
-  const main = content.querySelector('main');
-  const banner = document.createElement('p');
-  banner.className = 'demo-banner';
-  banner.textContent = 'Учебная демоверсия. Изменения сохраняются в этом браузере.';
-  main.prepend(banner);
-  if (path === '/') {
-    const primary = main.querySelector('.hero a[href="/register"]');
-    primary.setAttribute('href', '/demo');
-    primary.textContent = 'Открыть демо';
-    main.querySelector('.hero a[href="/login"]').textContent = 'Выбрать участника';
-  }
-  if (path === '/login') chooseUser(main.querySelector('.demo-people'));
-  if (path === '/profile' || path === '/register') {
-    main.querySelector('[name="contact"]').closest('label').remove();
-    main.querySelector('section > p').textContent = 'Используй вымышленное имя. Контакт в демо генерируется автоматически.';
-    if (path === '/register') {
-      main.querySelector('h1').textContent = 'Создать демо-профиль';
-      main.querySelector('form').setAttribute('action', '/register');
-      main.querySelector('form button').textContent = 'Создать профиль';
-    }
-  }
-  if (path === '/matches') {
-    main.querySelector('.page-heading p').textContent = 'Здесь показаны тестовые контакты после подтверждения отклика.';
-  }
   for (const link of content.querySelectorAll('a[href^="/"]')) link.setAttribute('href', '#' + link.getAttribute('href'));
   document.title = shell.title;
   document.body.dataset.auth = user ? '1' : '0';
@@ -138,19 +124,11 @@ function showMatch(name) {
   dialog.showModal();
 }
 
-document.addEventListener('click', event => {
-  const control = event.target.closest('[data-demo-user]');
-  if (!control) return;
-  state.activeId = Number(control.dataset.demoUser);
-  save();
-  go('/offers');
-});
-
-document.addEventListener('submit', event => {
+document.addEventListener('submit', async event => {
   event.preventDefault();
   const form = event.target;
   const path = form.getAttribute('action');
-  const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, String(value).trim()]));
+  const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, key === 'password' ? String(value) : String(value).trim()]));
   const user = activeUser();
   const fail = message => {
     let alert = document.querySelector('main .alert.error');
@@ -163,18 +141,62 @@ document.addEventListener('submit', event => {
     alert.textContent = message;
   };
 
-  if (path === '/register' || path === '/profile') {
-    if (!editableProfileFields.every(key => fields[key])) return fail('Заполни все поля профиля.');
-    const profile = Object.fromEntries(editableProfileFields.map(key => [key, fields[key]]));
-    if (path === '/register') {
-      const id = nextId(state.users);
-      state.users.push({...profile, id, username: `santa_${id}`, contact: `santa-${id}@example.invalid`});
-      state.activeId = id;
-    } else if (user) Object.assign(user, profile);
-    save();
-    return go(path === '/register' ? '/offers' : '/profile', 'Демо-профиль сохранён.');
+  if (path === '/register' || path === '/login') {
+    const registering = path === '/register';
+    const username = fields.username.toLowerCase();
+    const password = fields.password;
+    if (registering && (!/^[a-z0-9_.-]{5,20}$/.test(username) || password.length < 8 || password.length > 128)) {
+      return fail('Укажи логин из 5–20 символов и пароль от 8 символов.');
+    }
+    if (registering && !Object.entries(profileLimits).every(([key, max]) => fields[key] && fields[key].length <= max)) {
+      return fail('Проверь поля профиля.');
+    }
+
+    const button = form.querySelector('button');
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const account = readState().users.find(row => row.username.toLowerCase() === username);
+      if (registering && account && !legacyUser(account)) return fail('Этот логин уже занят.');
+      if (!registering && (!account?.credential || !password || password.length > 128)) return fail('Неверный логин или пароль.');
+      const salt = registering ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))) : account.credential.salt;
+      const hash = await passwordHash(password, salt);
+      const latest = readState();
+      const current = latest.users.find(row => row.username.toLowerCase() === username);
+      if (!registering) {
+        if (current?.credential?.hash !== hash || current.credential.salt !== salt) return fail('Неверный логин или пароль.');
+        latest.activeId = current.id;
+      } else {
+        if (current && !legacyUser(current)) return fail('Этот логин уже занят.');
+        const profile = Object.fromEntries(Object.keys(profileLimits).map(key => [key, fields[key]]));
+        const registered = {...profile, id: current?.id ?? nextId(latest.users), username, credential: {salt, hash}};
+        if (current) Object.assign(current, registered);
+        else latest.users.push(registered);
+        latest.activeId = registered.id;
+      }
+      if (!save(latest)) return fail('Браузер заблокировал сохранение аккаунта и входа.');
+      return go('/offers', registering ? 'Аккаунт создан.' : '');
+    } catch {
+      return fail('Не удалось обработать вход или регистрацию. Попробуй ещё раз.');
+    } finally {
+      button.disabled = false;
+    }
+  }
+  if (path === '/logout') {
+    if (!save({...state, activeId: null})) return fail('Не удалось выйти из аккаунта.');
+    return go('/');
   }
   if (!user) return go('/login');
+
+  if (path === '/profile') {
+    if (!Object.entries(profileLimits).every(([key, max]) => fields[key] && fields[key].length <= max)) {
+      return fail('Проверь поля профиля.');
+    }
+    const profile = Object.fromEntries(Object.keys(profileLimits).map(key => [key, fields[key]]));
+    const users = state.users.map(row => row.id === user.id ? {...row, ...profile} : row);
+    if (!save({...state, users})) return fail('Не удалось сохранить профиль.');
+    return go('/profile', 'Профиль сохранён.');
+  }
 
   if (path === '/offers/new') {
     const quantity = Number(fields.quantity);
@@ -184,7 +206,7 @@ document.addEventListener('submit', event => {
     }
     state.offers.push({id: nextId(state.offers), owner_id: user.id, title: fields.title, description: fields.description, quantity, budget, closed: false, deleted: false});
     save();
-    return go('/offers', 'Объявление опубликовано в демоверсии.');
+    return go('/offers', 'Объявление опубликовано.');
   }
 
   const id = Number(fields.id);

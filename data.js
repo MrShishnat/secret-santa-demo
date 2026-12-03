@@ -6,7 +6,7 @@ export const seed = {
       "colors": "Зелёный, белый, бордовый",
       "hobbies": "Музыка и книги",
       "username": "santa_1",
-      "activity": "Участник учебного проекта",
+      "activity": "Студент",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-1@example.invalid"
@@ -17,7 +17,7 @@ export const seed = {
       "colors": "Синий",
       "hobbies": "Компьютерные игры",
       "username": "santa_2",
-      "activity": "Участник учебного проекта",
+      "activity": "Учусь на программиста",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-2@example.invalid"
@@ -28,7 +28,7 @@ export const seed = {
       "colors": "Сиреневый и зелёный",
       "hobbies": "Комнатные растения",
       "username": "santa_3",
-      "activity": "Участник учебного проекта",
+      "activity": "Занимаюсь дизайном",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-3@example.invalid"
@@ -39,7 +39,7 @@ export const seed = {
       "colors": "Изумрудный и золотой",
       "hobbies": "Домашняя выпечка",
       "username": "santa_4",
-      "activity": "Участник учебного проекта",
+      "activity": "Работаю в кофейне",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-4@example.invalid"
@@ -50,7 +50,7 @@ export const seed = {
       "colors": "Красный и зелёный",
       "hobbies": "Настольные игры",
       "username": "santa_5",
-      "activity": "Участник учебного проекта",
+      "activity": "Работаю из дома",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-5@example.invalid"
@@ -61,7 +61,7 @@ export const seed = {
       "colors": "Сиреневый и серебристый",
       "hobbies": "Рисование и открытки",
       "username": "santa_6",
-      "activity": "Участник учебного проекта",
+      "activity": "Учусь и рисую на заказ",
       "character": "Дружелюбный",
       "about": "Люблю новогодние сюрпризы и подарки, подобранные с вниманием.",
       "contact": "santa-6@example.invalid"

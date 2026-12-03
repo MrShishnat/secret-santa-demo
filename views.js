@@ -41,7 +41,7 @@ function publicProfile(row) {
 export function page(session, title, body, {notice, error} = {}) {
   const nav = session.user
     ? `<a href="/offers">Объявления</a><a href="/requests">Мои отклики</a><a href="/matches">Совпадения</a><a href="/profile">Профиль</a>${action(session.csrf, '/logout', 'Выйти', 'ghost')}`
-    : '<a href="/login">Войти</a><a class="btn primary" href="/register">Регистрация</a>';
+    : '<a href="/offers">Объявления</a><a href="/login">Войти</a><a class="btn primary" href="/register">Регистрация</a>';
   const success = notice ? `<div class="alert success" role="status">${e(notice)}</div>` : '';
   const failure = error ? `<div class="alert error" role="alert">${e(error)}</div>` : '';
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${e(title)} · Тайный Санта</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
@@ -57,13 +57,13 @@ export function loginPage(csrf, values = {}) {
 export function registerPage(csrf, values = {}) {
   const username = field('username', 'Логин (5–20 символов)', values.username, 'santa2026', {min: 5, max: 20, pattern: '[A-Za-z0-9_.\\-]{5,20}', autocomplete: 'username'});
   const password = field('password', 'Пароль (от 8 символов)', '', '', {type: 'password', min: 8, max: 128, autocomplete: 'new-password'});
-  return `<section class="form-card"><div class="eyebrow">ШАГ НАВСТРЕЧУ ЧУДУ</div><h1>Создать профиль</h1><p class="muted">Расскажи о себе, чтобы другой участник смог выбрать подходящий подарок.</p><form method="post" action="/register">${hidden(csrf)}<div class="fields-grid">${username}${password}</div>${profileFields(values)}<button class="btn primary full">Зарегистрироваться</button></form><p class="muted">Уже есть аккаунт? <a href="/login">Войти</a></p></section>`;
+  return `<section class="form-card"><div class="eyebrow">ШАГ НАВСТРЕЧУ ЧУДУ</div><h1>Создать профиль</h1><p class="muted">Расскажи о себе, чтобы другой участник смог выбрать подходящий подарок. Аккаунт сохраняется в этом браузере.</p><form method="post" action="/register">${hidden(csrf)}<div class="fields-grid">${username}${password}</div>${profileFields(values)}<button class="btn primary full">Зарегистрироваться</button></form><p class="muted">Уже есть аккаунт? <a href="/login">Войти</a></p></section>`;
 }
 
 export function offersPage({user, csrf}, rows) {
   const cards = rows.map(row => {
     const free = row.quantity - row.occupied;
-    const own = row.owner_id === user.id;
+    const own = row.owner_id === user?.id;
     let label;
     let button;
     if (own) {
@@ -78,14 +78,16 @@ export function offersPage({user, csrf}, rows) {
         const text = row.my_status === 'pending' ? 'Отклик отправлен' : 'Совпадение!';
         button = `<a class="btn ghost" href="/requests">${text}</a>`;
       } else if (free > 0) {
-        button = action(csrf, '/request/create', 'Откликнуться →', 'primary', row.id);
+        button = user ? action(csrf, '/request/create', 'Откликнуться →', 'primary', row.id) : '<a class="btn ghost" href="/login">Войти для отклика</a>';
       } else {
         button = '<span class="muted">Свободных мест нет</span>';
       }
     }
     return `<article class="card offer"><div class="offer-top"><div class="avatar">${e(row.name.slice(0, 1).toUpperCase())}</div><div><strong>${e(row.name)}</strong><div class="muted small">Участник праздника</div></div><span class="tag">${label}</span></div><h3>${e(row.title)}</h3><p class="offer-desc">${e(row.description)}</p><div class="offer-stats"><div><span>На один подарок</span><strong>${money(row.budget)}</strong></div><div><span>Подарков</span><strong>${row.quantity}</strong></div></div><div class="capacity"><span>Занято мест</span><strong>${row.occupied} / ${row.quantity}</strong></div><progress value="${row.occupied}" max="${row.quantity}"></progress>${publicProfile(row)}<div class="offer-action">${button}</div></article>`;
   }).join('') || '<div class="empty">🎄<h3>Объявлений пока нет</h3><p>Создай первое предложение и начни праздник.</p></div>';
-  return `<section class="hero compact"><div><div class="eyebrow">✦ ПОДАРКИ УЖЕ ЖДУТ</div><h1>Привет, ${e(user.name)}!</h1><p>Найди подходящее предложение или стань Сантой для других.</p><a class="btn primary" href="/offers/new">＋ Создать объявление</a></div><div class="compact-art" aria-hidden="true">🎄</div></section><div class="section-heading split"><div><div class="eyebrow">ДОСКА ОБЪЯВЛЕНИЙ</div><h2>Новогодние предложения</h2></div><span class="muted">Всего: ${rows.length}</span></div><div class="offer-grid">${cards}</div>`;
+  const heading = user ? `Привет, ${e(user.name)}!` : 'Подарки от Тайного Санты';
+  const create = user ? '<a class="btn primary" href="/offers/new">＋ Создать объявление</a>' : '<a class="btn primary" href="/register">Стать участником →</a>';
+  return `<section class="hero compact"><div><div class="eyebrow">✦ ПОДАРКИ УЖЕ ЖДУТ</div><h1>${heading}</h1><p>Найди подходящее предложение или стань Сантой для других.</p>${create}</div><div class="compact-art" aria-hidden="true">🎄</div></section><div class="section-heading split"><div><div class="eyebrow">ДОСКА ОБЪЯВЛЕНИЙ</div><h2>Новогодние предложения</h2></div><span class="muted">Всего: ${rows.length}</span></div><div class="offer-grid">${cards}</div>`;
 }
 
 export function newOffer(csrf, values = {}) {
