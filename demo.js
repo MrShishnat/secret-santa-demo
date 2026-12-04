@@ -1,38 +1,54 @@
 import {seed} from './data.js?v=4ab80b6da009';
 import {home, loginPage, matchesPage, newOffer, offersPage, page, profilePage, registerPage, requestsPage} from './views.js?v=3ba8eda502b1';
+import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 
-const storageKey = 'secret-santa-pages-demo-v1';
+// ВСТАВЬ СЮДА СВОИ ДАННЫЕ ИЗ SUPABASE (Project Settings -> Data API)
+const SUPABASE_URL = 'https://snfbkwanjtlnjsvnallm.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_wWIgEI66Ftv4BlMUxH9zWQ_FNUM4aQ6';
+const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const activeUserKey = 'secret-santa-active-user-id';
 const profileLimits = {name: 60, colors: 120, hobbies: 250, activity: 250, character: 250, about: 1000, contact: 150};
 const exampleIds = new Set(seed.users.map(user => user.id));
 const holdsPlace = row => row.status === 'accepted' || row.status === 'pending';
 
-function readState() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey));
-    if (saved && ['users', 'offers', 'requests'].every(key => Array.isArray(saved[key]))) {
-      for (const user of saved.users) {
-        if (exampleIds.has(user.id) && user.activity === 'Участник учебного проекта') {
-          user.activity = seed.users.find(example => example.id === user.id).activity;
-        }
-      }
-      return saved;
-    }
-  } catch {}
-  return structuredClone(seed);
-}
+let state = structuredClone(seed);
+state.activeId = Number(localStorage.getItem(activeUserKey)) || null;
 
-let state = readState();
 const find = (rows, id) => rows.find(row => row.id === id);
 const nextId = rows => Math.max(0, ...rows.map(row => row.id)) + 1;
 const activeUser = () => state.users.find(user => user.id === state.activeId && user.credential);
 const legacyUser = user => user && !exampleIds.has(user.id) && !user.credential;
 const route = () => location.hash.slice(1) || '/';
 
-function save(next = state) {
+// Загрузка общей базы из облака Supabase
+async function loadCloudState() {
   try {
-    localStorage.setItem(storageKey, JSON.stringify(next));
+    const {data, error} = await supabase.from('santa_state').select('payload').eq('id', 1).maybeSingle();
+    if (!error && data?.payload && ['users', 'offers', 'requests'].every(k => Array.isArray(data.payload[k]))) {
+      const currentActive = state.activeId;
+      state = data.payload;
+      state.activeId = currentActive;
+    } else if (!error && !data) {
+      // Если база пустая — заливаем туда стартовые данные
+      const toSave = {...state, activeId: null};
+      await supabase.from('santa_state').upsert({id: 1, payload: toSave});
+    }
+  } catch (e) {
+    console.error('Ошибка загрузки базы:', e);
+  }
+}
+
+// Сохранение общей базы в облако Supabase
+async function save(next = state) {
+  try {
     state = next;
-    return true;
+    if (state.activeId) localStorage.setItem(activeUserKey, String(state.activeId));
+    else localStorage.removeItem(activeUserKey);
+
+    const toSave = {...state, activeId: null};
+    const {error} = await supabase.from('santa_state').upsert({id: 1, payload: toSave});
+    return !error;
   } catch {
     return false;
   }
@@ -129,7 +145,6 @@ document.addEventListener('submit', async event => {
   const form = event.target;
   const path = form.getAttribute('action');
   const fields = Object.fromEntries([...new FormData(form)].map(([key, value]) => [key, key === 'password' ? String(value) : String(value).trim()]));
-  const user = activeUser();
   const fail = message => {
     let alert = document.querySelector('main .alert.error');
     if (!alert) {
@@ -140,6 +155,10 @@ document.addEventListener('submit', async event => {
     }
     alert.textContent = message;
   };
+
+  // Перед любым действием подтягиваем свежие данные из облака
+  await loadCloudState();
+  const user = activeUser();
 
   if (path === '/register' || path === '/login') {
     const registering = path === '/register';
@@ -156,12 +175,13 @@ document.addEventListener('submit', async event => {
     if (button.disabled) return;
     button.disabled = true;
     try {
-      const account = readState().users.find(row => row.username.toLowerCase() === username);
+      const account = state.users.find(row => row.username.toLowerCase() === username);
       if (registering && account && !legacyUser(account)) return fail('Этот логин уже занят.');
       if (!registering && (!account?.credential || !password || password.length > 128)) return fail('Неверный логин или пароль.');
       const salt = registering ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16)))) : account.credential.salt;
       const hash = await passwordHash(password, salt);
-      const latest = readState();
+      await loadCloudState();
+      const latest = state;
       const current = latest.users.find(row => row.username.toLowerCase() === username);
       if (!registering) {
         if (current?.credential?.hash !== hash || current.credential.salt !== salt) return fail('Неверный логин или пароль.');
@@ -174,7 +194,7 @@ document.addEventListener('submit', async event => {
         else latest.users.push(registered);
         latest.activeId = registered.id;
       }
-      if (!save(latest)) return fail('Браузер заблокировал сохранение аккаунта и входа.');
+      if (!(await save(latest))) return fail('Не удалось сохранить аккаунт в базу данных.');
       return go('/offers', registering ? 'Аккаунт создан.' : '');
     } catch {
       return fail('Не удалось обработать вход или регистрацию. Попробуй ещё раз.');
@@ -183,7 +203,7 @@ document.addEventListener('submit', async event => {
     }
   }
   if (path === '/logout') {
-    if (!save({...state, activeId: null})) return fail('Не удалось выйти из аккаунта.');
+    if (!(await save({...state, activeId: null}))) return fail('Не удалось выйти из аккаунта.');
     return go('/');
   }
   if (!user) return go('/login');
@@ -194,7 +214,7 @@ document.addEventListener('submit', async event => {
     }
     const profile = Object.fromEntries(Object.keys(profileLimits).map(key => [key, fields[key]]));
     const users = state.users.map(row => row.id === user.id ? {...row, ...profile} : row);
-    if (!save({...state, users})) return fail('Не удалось сохранить профиль.');
+    if (!(await save({...state, users}))) return fail('Не удалось сохранить профиль.');
     return go('/profile', 'Профиль сохранён.');
   }
 
@@ -205,7 +225,7 @@ document.addEventListener('submit', async event => {
       return fail('Проверь название, описание, количество и бюджет.');
     }
     state.offers.push({id: nextId(state.offers), owner_id: user.id, title: fields.title, description: fields.description, quantity, budget, closed: false, deleted: false});
-    save();
+    await save();
     return go('/offers', 'Объявление опубликовано.');
   }
 
@@ -219,7 +239,7 @@ document.addEventListener('submit', async event => {
     }
     if (existing) existing.status = 'pending';
     else state.requests.push({id: nextId(state.requests), offer_id: id, applicant_id: user.id, status: 'pending'});
-    save();
+    await save();
     return go('/requests', 'Отклик отправлен.');
   }
 
@@ -231,7 +251,7 @@ document.addEventListener('submit', async event => {
     for (const request of state.requests) {
       if (request.offer_id === id && request.status === 'pending') request.status = 'declined';
     }
-    save();
+    await save();
     return go('/offers');
   }
 
@@ -241,18 +261,20 @@ document.addEventListener('submit', async event => {
   const allowed = decision === 'cancelled' ? request?.applicant_id === user.id : offer?.owner_id === user.id && !offer.closed && !offer.deleted;
   if (!decision || request?.status !== 'pending' || !allowed) return fail('Действие недоступно.');
   request.status = decision;
-  save();
+  await save();
   if (decision === 'accepted') {
     go('/matches');
     showMatch(find(state.users, request.applicant_id).name);
   } else go('/requests');
 });
 
-window.addEventListener('hashchange', () => render());
-window.addEventListener('storage', event => {
-  if (event.key === storageKey) {
-    state = readState();
-    render();
-  }
+window.addEventListener('hashchange', async () => {
+  await loadCloudState();
+  render();
 });
-render();
+
+// Запуск при открытии сайта
+(async () => {
+  await loadCloudState();
+  render();
+})();
