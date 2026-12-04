@@ -5,6 +5,7 @@ import {createClient} from 'https://esm.sh/@supabase/supabase-js@2';
 // ВСТАВЬ СЮДА СВОИ ДАННЫЕ ИЗ SUPABASE (Project Settings -> Data API)
 const SUPABASE_URL = 'https://snfbkwanjtlnjsvnallm.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_wWIgEI66Ftv4BlMUxH9zWQ_FNUM4aQ6';
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const activeUserKey = 'secret-santa-active-user-id';
@@ -21,36 +22,46 @@ const activeUser = () => state.users.find(user => user.id === state.activeId && 
 const legacyUser = user => user && !exampleIds.has(user.id) && !user.credential;
 const route = () => location.hash.slice(1) || '/';
 
-// Загрузка общей базы из облака Supabase
+function setLocalSession(userId) {
+  state.activeId = userId;
+  if (userId) localStorage.setItem(activeUserKey, String(userId));
+  else localStorage.removeItem(activeUserKey);
+}
+
 async function loadCloudState() {
   try {
     const {data, error} = await supabase.from('santa_state').select('payload').eq('id', 1).maybeSingle();
-    if (!error && data?.payload && ['users', 'offers', 'requests'].every(k => Array.isArray(data.payload[k]))) {
+    if (error) {
+      console.error('Ошибка чтения Supabase:', error.message);
+      return;
+    }
+    if (data?.payload && ['users', 'offers', 'requests'].every(k => Array.isArray(data.payload[k]))) {
       const currentActive = state.activeId;
       state = data.payload;
       state.activeId = currentActive;
-    } else if (!error && !data) {
-      // Если база пустая — заливаем туда стартовые данные
+    } else if (!data) {
       const toSave = {...state, activeId: null};
-      await supabase.from('santa_state').upsert({id: 1, payload: toSave});
+      const {error: insertErr} = await supabase.from('santa_state').upsert({id: 1, payload: toSave});
+      if (insertErr) console.error('Ошибка создания записи Supabase:', insertErr.message);
     }
   } catch (e) {
-    console.error('Ошибка загрузки базы:', e);
+    console.error('Сбой сети Supabase:', e);
   }
 }
 
-// Сохранение общей базы в облако Supabase
 async function save(next = state) {
+  state = next;
+  setLocalSession(state.activeId);
   try {
-    state = next;
-    if (state.activeId) localStorage.setItem(activeUserKey, String(state.activeId));
-    else localStorage.removeItem(activeUserKey);
-
     const toSave = {...state, activeId: null};
     const {error} = await supabase.from('santa_state').upsert({id: 1, payload: toSave});
-    return !error;
-  } catch {
-    return false;
+    if (error) {
+      console.error('Ошибка записи Supabase:', error.message);
+      return error.message;
+    }
+    return true;
+  } catch (e) {
+    return e.message || 'Ошибка сети';
   }
 }
 
@@ -156,7 +167,11 @@ document.addEventListener('submit', async event => {
     alert.textContent = message;
   };
 
-  // Перед любым действием подтягиваем свежие данные из облака
+  if (path === '/logout') {
+    setLocalSession(null);
+    return go('/');
+  }
+
   await loadCloudState();
   const user = activeUser();
 
@@ -186,6 +201,8 @@ document.addEventListener('submit', async event => {
       if (!registering) {
         if (current?.credential?.hash !== hash || current.credential.salt !== salt) return fail('Неверный логин или пароль.');
         latest.activeId = current.id;
+        setLocalSession(current.id);
+        return go('/offers');
       } else {
         if (current && !legacyUser(current)) return fail('Этот логин уже занят.');
         const profile = Object.fromEntries(Object.keys(profileLimits).map(key => [key, fields[key]]));
@@ -193,19 +210,17 @@ document.addEventListener('submit', async event => {
         if (current) Object.assign(current, registered);
         else latest.users.push(registered);
         latest.activeId = registered.id;
+        const res = await save(latest);
+        if (res !== true) return fail('Ошибка базы данных: ' + res);
+        return go('/offers', 'Аккаунт создан.');
       }
-      if (!(await save(latest))) return fail('Не удалось сохранить аккаунт в базу данных.');
-      return go('/offers', registering ? 'Аккаунт создан.' : '');
     } catch {
       return fail('Не удалось обработать вход или регистрацию. Попробуй ещё раз.');
     } finally {
       button.disabled = false;
     }
   }
-  if (path === '/logout') {
-    if (!(await save({...state, activeId: null}))) return fail('Не удалось выйти из аккаунта.');
-    return go('/');
-  }
+
   if (!user) return go('/login');
 
   if (path === '/profile') {
@@ -214,7 +229,8 @@ document.addEventListener('submit', async event => {
     }
     const profile = Object.fromEntries(Object.keys(profileLimits).map(key => [key, fields[key]]));
     const users = state.users.map(row => row.id === user.id ? {...row, ...profile} : row);
-    if (!(await save({...state, users}))) return fail('Не удалось сохранить профиль.');
+    const res = await save({...state, users});
+    if (res !== true) return fail('Ошибка базы данных: ' + res);
     return go('/profile', 'Профиль сохранён.');
   }
 
@@ -225,7 +241,8 @@ document.addEventListener('submit', async event => {
       return fail('Проверь название, описание, количество и бюджет.');
     }
     state.offers.push({id: nextId(state.offers), owner_id: user.id, title: fields.title, description: fields.description, quantity, budget, closed: false, deleted: false});
-    await save();
+    const res = await save();
+    if (res !== true) return fail('Ошибка базы данных: ' + res);
     return go('/offers', 'Объявление опубликовано.');
   }
 
@@ -239,7 +256,8 @@ document.addEventListener('submit', async event => {
     }
     if (existing) existing.status = 'pending';
     else state.requests.push({id: nextId(state.requests), offer_id: id, applicant_id: user.id, status: 'pending'});
-    await save();
+    const res = await save();
+    if (res !== true) return fail('Ошибка базы данных: ' + res);
     return go('/requests', 'Отклик отправлен.');
   }
 
@@ -251,7 +269,8 @@ document.addEventListener('submit', async event => {
     for (const request of state.requests) {
       if (request.offer_id === id && request.status === 'pending') request.status = 'declined';
     }
-    await save();
+    const res = await save();
+    if (res !== true) return fail('Ошибка базы данных: ' + res);
     return go('/offers');
   }
 
@@ -261,7 +280,8 @@ document.addEventListener('submit', async event => {
   const allowed = decision === 'cancelled' ? request?.applicant_id === user.id : offer?.owner_id === user.id && !offer.closed && !offer.deleted;
   if (!decision || request?.status !== 'pending' || !allowed) return fail('Действие недоступно.');
   request.status = decision;
-  await save();
+  const res = await save();
+  if (res !== true) return fail('Ошибка базы данных: ' + res);
   if (decision === 'accepted') {
     go('/matches');
     showMatch(find(state.users, request.applicant_id).name);
@@ -273,7 +293,6 @@ window.addEventListener('hashchange', async () => {
   render();
 });
 
-// Запуск при открытии сайта
 (async () => {
   await loadCloudState();
   render();
